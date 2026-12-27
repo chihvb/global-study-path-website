@@ -10,15 +10,17 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 
--- Profiles policies
+DROP POLICY IF EXISTS "profiles_select_own" ON public.profiles;
 CREATE POLICY "profiles_select_own"
   ON public.profiles FOR SELECT
   USING (auth.uid() = id);
 
+DROP POLICY IF EXISTS "profiles_insert_own" ON public.profiles;
 CREATE POLICY "profiles_insert_own"
   ON public.profiles FOR INSERT
   WITH CHECK (auth.uid() = id);
 
+DROP POLICY IF EXISTS "profiles_update_own" ON public.profiles;
 CREATE POLICY "profiles_update_own"
   ON public.profiles FOR UPDATE
   USING (auth.uid() = id);
@@ -42,16 +44,32 @@ CREATE TABLE IF NOT EXISTS public.clients (
 );
 
 ALTER TABLE public.clients ENABLE ROW LEVEL SECURITY;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conrelid = 'public.clients'::regclass
+      AND conname = 'clients_user_id_key'
+  ) THEN
+    ALTER TABLE public.clients
+      ADD CONSTRAINT clients_user_id_key UNIQUE (user_id);
+  END IF;
+END;
+$$;
 
 -- Clients policies - users can only see their own data
+DROP POLICY IF EXISTS "clients_select_own" ON public.clients;
 CREATE POLICY "clients_select_own"
   ON public.clients FOR SELECT
   USING (auth.uid() = user_id);
 
+DROP POLICY IF EXISTS "clients_insert_own" ON public.clients;
 CREATE POLICY "clients_insert_own"
   ON public.clients FOR INSERT
   WITH CHECK (auth.uid() = user_id);
 
+DROP POLICY IF EXISTS "clients_update_own" ON public.clients;
 CREATE POLICY "clients_update_own"
   ON public.clients FOR UPDATE
   USING (auth.uid() = user_id);
@@ -72,6 +90,7 @@ CREATE TABLE IF NOT EXISTS public.documents (
 ALTER TABLE public.documents ENABLE ROW LEVEL SECURITY;
 
 -- Documents policies - users can only see their own documents
+DROP POLICY IF EXISTS "documents_select_own" ON public.documents;
 CREATE POLICY "documents_select_own"
   ON public.documents FOR SELECT
   USING (
@@ -82,6 +101,7 @@ CREATE POLICY "documents_select_own"
     )
   );
 
+DROP POLICY IF EXISTS "documents_insert_own" ON public.documents;
 CREATE POLICY "documents_insert_own"
   ON public.documents FOR INSERT
   WITH CHECK (
@@ -103,6 +123,7 @@ CREATE TABLE IF NOT EXISTS public.admin_users (
 ALTER TABLE public.admin_users ENABLE ROW LEVEL SECURITY;
 
 -- Admin policies - admins can see all data
+DROP POLICY IF EXISTS "admin_select_all_clients" ON public.clients;
 CREATE POLICY "admin_select_all_clients"
   ON public.clients FOR SELECT
   USING (
@@ -112,6 +133,7 @@ CREATE POLICY "admin_select_all_clients"
     )
   );
 
+DROP POLICY IF EXISTS "admin_update_all_clients" ON public.clients;
 CREATE POLICY "admin_update_all_clients"
   ON public.clients FOR UPDATE
   USING (
@@ -121,6 +143,7 @@ CREATE POLICY "admin_update_all_clients"
     )
   );
 
+DROP POLICY IF EXISTS "admin_select_all_documents" ON public.documents;
 CREATE POLICY "admin_select_all_documents"
   ON public.documents FOR SELECT
   USING (
@@ -130,6 +153,7 @@ CREATE POLICY "admin_select_all_documents"
     )
   );
 
+DROP POLICY IF EXISTS "admin_update_all_documents" ON public.documents;
 CREATE POLICY "admin_update_all_documents"
   ON public.documents FOR UPDATE
   USING (
@@ -154,6 +178,35 @@ BEGIN
     new.email
   )
   ON CONFLICT (id) DO NOTHING;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.clients WHERE user_id = new.id
+  ) THEN
+    INSERT INTO public.clients (
+      user_id,
+      full_name,
+      email,
+      phone,
+      current_step,
+      payment_status,
+      total_fee,
+      amount_paid,
+      created_at,
+      updated_at
+    )
+    VALUES (
+      new.id,
+      COALESCE(new.raw_user_meta_data ->> 'full_name', ''),
+      new.email,
+      COALESCE(new.raw_user_meta_data ->> 'phone', ''),
+      1,
+      'pending',
+      0,
+      0,
+      NOW(),
+      NOW()
+    );
+  END IF;
   
   RETURN new;
 END;
